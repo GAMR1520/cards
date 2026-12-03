@@ -1,28 +1,193 @@
-from deck import shuffled_deck
+from time import sleep
+from functools import total_ordering
+from random import shuffle
 
-def base_points(card):
-    value = card[0]
-    if value == "A":
-        return 1
-    if value in "JQK":
-        return 10
-    return int(value)
+from deck import full_deck
+
+class Card:
+    def __init__(self, card):
+        self.value = card[0:-1]
+        self.suit = card[-1]
+
+    @property
+    def base(self):
+        try:
+            return int(self.value)
+        except ValueError:
+            if self.value == "A":
+                return 1
+            if self.value in "JQK":
+                return 10
+
+    @property
+    def is_ace(self):
+        return self.value == "A"
+
+    def __str__(self):
+        return f"{self.value}{self.suit}"
 
 
-def score(hand):
-    my_points = sum([base_points(card) for card in hand])
-    for card in hand:
-        if card[0] == "A" and my_points <= 11:
-            my_points += 10
-    return my_points
+class Deck:
+    def __init__(self):
+        self.cards = [Card(c) for c in full_deck()]
+        self.shuffle()
 
-def draw(deck):
-    return deck.pop()
+    def __iadd__(self, cards):
+        for c in cards:
+            if not isinstance(c, Card):
+                raise NotImplemented("Must be a sequence of cards")
+        self.cards += cards
+        return self
 
-my_deck = shuffled_deck()
+    def __str__(self):
+        return " ".join([str(c) for c in self.cards])
 
-players = 5
-player_hands = [[draw(my_deck) for _ in range(6)] for p in range(players)]
+    def shuffle(self):
+        shuffle(self.cards)
 
-for player_hand in player_hands:
-    print(player_hand, score(player_hand))
+    def draw(self):
+        return self.cards.pop()
+
+@total_ordering
+class Hand:
+    def __init__(self, cards: list[Card]):
+        self.cards = cards
+
+    @property
+    def score(self):
+        points = sum(c.base for c in self.cards)
+        for c in self.cards:
+            if c.is_ace and points <= 11:
+                points += 10
+        if(points > 21):
+            return None
+        return points
+
+    @property
+    def bust(self):
+        return self.score is None
+
+    def __iadd__(self, card):
+        if not isinstance(card, Card):
+            raise NotImplemented("Must be a Card")
+        self.cards.append(card)
+        return self
+
+    def clear(self):
+        cards = list(self.cards)
+        self.cards = []
+        return cards
+
+
+    def __str__(self):
+        return f"[{", ".join([str(c) for c in self.cards])}] ({self.score or "X"})"
+
+    def __gt__(self, hand):
+        if not isinstance(hand, Hand):
+            raise NotImplemented("Must be a Hand")
+        return self.score is not None and self.score > hand.score
+
+    def __eq__(self, hand):
+        if not isinstance(hand, Hand):
+            raise NotImplemented("Must be a Hand")
+        return self.score == hand.score
+
+@total_ordering
+class Player:
+    def __init__(self, label):
+        self.label = label
+        self.hand = Hand([])
+
+    @property
+    def score(self):
+        return self.hand.score
+
+    def __str__(self):
+        return f"{self.label}: {self.hand}"
+
+    def wants_another_card(self):
+        return input(f"{self.hand} - Another card? ").lower().startswith("y")
+
+    def __gt__(self, player):
+        if not isinstance(player, Player):
+            raise NotImplemented("Must be a Player")
+        return self.hand is not None and self.hand > player.hand
+
+    def __eq__(self, player):
+        if not isinstance(player, Player):
+            raise NotImplemented("Must be a Player")
+        return self.hand == player.hand
+
+
+class Dealer(Player):
+    def __init__(self, hit_below):
+        self.hit_below = hit_below
+        super().__init__("Dealer")
+
+    def wants_another_card(self):
+        print(self.hand)
+        sleep(1)
+        return self.hand.score < self.hit_below
+
+class BlackJack:
+    def __init__(self, n_players):
+        self.deck = Deck()
+        self.players = [Player(f"player_{i+1}") for i in range(n_players)]
+        self.dealer = Dealer(17)
+
+    @property
+    def all_players(self):
+        return self.players + [self.dealer]
+
+    def shuffle(self):
+        for p in self.all_players:
+            self.deck += p.hand.clear()
+        self.deck.shuffle()
+
+    def deal(self):
+        for _ in range(2):
+            for p in self.all_players:
+                p.hand += self.deck.draw()
+        self.current_player = 0
+
+    def turn(self, p):
+        print(f"\n{p.label}'s turn")
+        sleep(0.5)
+        while not p.hand.bust:
+            if p.wants_another_card():
+                p.hand += self.deck.draw()
+            else:
+                break
+        else:
+            print("BUST!!")
+            print(p)
+
+    def play(self):
+        self.shuffle()
+        self.deal()
+
+        print(self.deck)
+
+        for p in self.all_players:
+            self.turn(p)
+        print(f"\n{self.dealer}")
+        for p in self.players:
+            if p.hand.bust:
+                print(f"{p.label} is BUST with {p.hand}!")
+            elif p > self.dealer:
+                print(f"{p.label} wins with {p.hand}!")
+            else:
+                print(f"{p.label} loses with {p.hand}!")
+
+
+    def __str__(self):
+        return "\n".join([str(p) for p in self.all_players])
+
+print()
+game = BlackJack(5)
+
+while True:
+    game.play()
+    if not input("\nplay again? [y/n]").lower().startswith("y"):
+        print("\nThanks for playing, bye")
+        break
